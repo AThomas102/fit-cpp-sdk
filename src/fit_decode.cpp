@@ -18,6 +18,7 @@
 #include "fit_mesg_listener.hpp"
 #include "fit_developer_data_id_mesg.hpp"
 #include "fit_developer_field.hpp"
+#include "fit_session_mesg.hpp"
 
 
 namespace fit
@@ -379,6 +380,31 @@ FIT_BOOL Decode::getInvalidDataSize(void)
 void Decode::setInvalidDataSize(FIT_BOOL value)
 {
     invalidDataSize = value;
+}
+
+class SportListener : public fit::MesgListener
+{
+public:
+    FIT_SPORT sport;
+    SportListener() : sport(FIT_SPORT_INVALID) {}
+    void OnMesg(fit::Mesg& mesg)
+    {
+        if (mesg.GetNum() == FIT_MESG_NUM_SESSION)
+        {
+            fit::SessionMesg sessionMesg(mesg);
+            if (sessionMesg.IsSportValid())
+            {
+                sport = sessionMesg.GetSport();
+            }
+        }
+    }
+};
+
+FIT_SPORT Decode::GetSport(std::istream &file)
+{
+    SportListener listener;
+    Read(file, listener);
+    return listener.sport;
 }
 
 void Decode::InitRead(std::istream &file)

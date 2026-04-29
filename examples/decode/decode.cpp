@@ -12,303 +12,707 @@
 
 #include <fstream>
 #include <iostream>
+#include <dirent.h>
+#include <string>
+#include <sys/stat.h>
+#include <ctime>
+#include <iomanip>
+#include <sstream>
+#include <vector>
+#include <fstream>
+#include <cctype>
+#include <cstdio>
+#include <cerrno>
+#include <cstring>
+#include <stdexcept>
+#include <cmath>
+#include <cstdint>
+#if !defined(NDEBUG)
+#include <cassert>
+#endif
 
 #include "fit_decode.hpp"
 #include "fit_mesg_broadcaster.hpp"
 #include "fit_developer_field_description.hpp"
+#include "fit_session_mesg.hpp"
+#include "fit_session_mesg_listener.hpp"
+#include "fit_profile.hpp"
+
+// FIT epoch is December 31, 1989 00:00:00
+// Unix epoch is January 1, 1970 00:00:00
+// Difference is 631065600 seconds
+const time_t FIT_EPOCH_OFFSET = 631065600;
+
+std::string FormatTimestamp(FIT_DATE_TIME fitTimestamp)
+{
+    time_t unixTime = fitTimestamp + FIT_EPOCH_OFFSET;
+    struct tm* timeinfo = gmtime(&unixTime);
+    
+    std::ostringstream oss;
+    oss << std::put_time(timeinfo, "%Y-%m-%dT%H:%M:%S") << "+00:00";
+    return oss.str();
+}
+
+// Date/time for CSV basename (UTC); filesystem-safe, no colons
+static std::string FormatDateTimeForFilename(FIT_DATE_TIME fitTimestamp)
+{
+    time_t unixTime = fitTimestamp + FIT_EPOCH_OFFSET;
+    struct tm* timeinfo = gmtime(&unixTime);
+    std::ostringstream oss;
+    oss << std::put_time(timeinfo, "%Y-%m-%d_%H-%M-%S");
+    return oss.str();
+}
+
+static std::string SportToFilenamePart(FIT_SPORT sport)
+{
+    switch (sport)
+    {
+    case FIT_SPORT_GENERIC: return "generic";
+    case FIT_SPORT_RUNNING: return "running";
+    case FIT_SPORT_CYCLING: return "cycling";
+    case FIT_SPORT_TRANSITION: return "transition";
+    case FIT_SPORT_FITNESS_EQUIPMENT: return "fitness_equipment";
+    case FIT_SPORT_SWIMMING: return "swimming";
+    case FIT_SPORT_BASKETBALL: return "basketball";
+    case FIT_SPORT_SOCCER: return "soccer";
+    case FIT_SPORT_TENNIS: return "tennis";
+    case FIT_SPORT_AMERICAN_FOOTBALL: return "american_football";
+    case FIT_SPORT_TRAINING: return "training";
+    case FIT_SPORT_WALKING: return "walking";
+    case FIT_SPORT_CROSS_COUNTRY_SKIING: return "cross_country_skiing";
+    case FIT_SPORT_ALPINE_SKIING: return "alpine_skiing";
+    case FIT_SPORT_SNOWBOARDING: return "snowboarding";
+    case FIT_SPORT_ROWING: return "rowing";
+    case FIT_SPORT_MOUNTAINEERING: return "mountaineering";
+    case FIT_SPORT_HIKING: return "hiking";
+    case FIT_SPORT_MULTISPORT: return "multisport";
+    case FIT_SPORT_PADDLING: return "paddling";
+    case FIT_SPORT_FLYING: return "flying";
+    case FIT_SPORT_E_BIKING: return "e_biking";
+    case FIT_SPORT_MOTORCYCLING: return "motorcycling";
+    case FIT_SPORT_BOATING: return "boating";
+    case FIT_SPORT_DRIVING: return "driving";
+    case FIT_SPORT_GOLF: return "golf";
+    case FIT_SPORT_HANG_GLIDING: return "hang_gliding";
+    case FIT_SPORT_HORSEBACK_RIDING: return "horseback_riding";
+    case FIT_SPORT_HUNTING: return "hunting";
+    case FIT_SPORT_FISHING: return "fishing";
+    case FIT_SPORT_INLINE_SKATING: return "inline_skating";
+    case FIT_SPORT_ROCK_CLIMBING: return "rock_climbing";
+    case FIT_SPORT_SAILING: return "sailing";
+    case FIT_SPORT_ICE_SKATING: return "ice_skating";
+    case FIT_SPORT_SKY_DIVING: return "sky_diving";
+    case FIT_SPORT_SNOWSHOEING: return "snowshoeing";
+    case FIT_SPORT_SNOWMOBILING: return "snowmobiling";
+    case FIT_SPORT_STAND_UP_PADDLEBOARDING: return "stand_up_paddleboarding";
+    case FIT_SPORT_SURFING: return "surfing";
+    case FIT_SPORT_WAKEBOARDING: return "wakeboarding";
+    case FIT_SPORT_WATER_SKIING: return "water_skiing";
+    case FIT_SPORT_KAYAKING: return "kayaking";
+    case FIT_SPORT_RAFTING: return "rafting";
+    case FIT_SPORT_WINDSURFING: return "windsurfing";
+    case FIT_SPORT_KITESURFING: return "kitesurfing";
+    case FIT_SPORT_TACTICAL: return "tactical";
+    case FIT_SPORT_JUMPMASTER: return "jumpmaster";
+    case FIT_SPORT_BOXING: return "boxing";
+    case FIT_SPORT_FLOOR_CLIMBING: return "floor_climbing";
+    case FIT_SPORT_BASEBALL: return "baseball";
+    case FIT_SPORT_DIVING: return "diving";
+    case FIT_SPORT_SHOOTING: return "shooting";
+    case FIT_SPORT_WINTER_SPORT: return "winter_sport";
+    case FIT_SPORT_GRINDING: return "grinding";
+    case FIT_SPORT_HIIT: return "hiit";
+    case FIT_SPORT_VIDEO_GAMING: return "video_gaming";
+    case FIT_SPORT_RACKET: return "racket";
+    case FIT_SPORT_WHEELCHAIR_PUSH_WALK: return "wheelchair_push_walk";
+    case FIT_SPORT_WHEELCHAIR_PUSH_RUN: return "wheelchair_push_run";
+    case FIT_SPORT_MEDITATION: return "meditation";
+    case FIT_SPORT_PARA_SPORT: return "para_sport";
+    case FIT_SPORT_DISC_GOLF: return "disc_golf";
+    case FIT_SPORT_TEAM_SPORT: return "team_sport";
+    case FIT_SPORT_CRICKET: return "cricket";
+    case FIT_SPORT_RUGBY: return "rugby";
+    case FIT_SPORT_HOCKEY: return "hockey";
+    case FIT_SPORT_LACROSSE: return "lacrosse";
+    case FIT_SPORT_VOLLEYBALL: return "volleyball";
+    case FIT_SPORT_WATER_TUBING: return "water_tubing";
+    case FIT_SPORT_WAKESURFING: return "wakesurfing";
+    case FIT_SPORT_WATER_SPORT: return "water_sport";
+    case FIT_SPORT_ARCHERY: return "archery";
+    case FIT_SPORT_MIXED_MARTIAL_ARTS: return "mixed_martial_arts";
+    case FIT_SPORT_MOTOR_SPORTS: return "motor_sports";
+    case FIT_SPORT_SNORKELING: return "snorkeling";
+    case FIT_SPORT_DANCE: return "dance";
+    case FIT_SPORT_JUMP_ROPE: return "jump_rope";
+    case FIT_SPORT_POOL_APNEA: return "pool_apnea";
+    case FIT_SPORT_MOBILITY: return "mobility";
+    case FIT_SPORT_GEOCACHING: return "geocaching";
+    case FIT_SPORT_CANOEING: return "canoeing";
+    case FIT_SPORT_ALL: return "all";
+    default: break;
+    }
+    std::ostringstream o;
+    o << "sport_" << (unsigned)sport;
+    return o.str();
+}
+
+static bool HasFitExtension(const std::string& name)
+{
+    if (name.size() < 4)
+        return false;
+    for (size_t i = 0; i < 4; i++)
+    {
+        char c = (char)std::tolower((unsigned char)name[name.size() - 4 + i]);
+        if (c != (".fit")[i])
+            return false;
+    }
+    return true;
+}
+
+// Recursively collect .fit files. Second element of each pair is the basename (for logging).
+static void CollectFitFilesRecursively(const std::string& dir, std::vector<std::pair<std::string, std::string>>& out)
+{
+    DIR* d = opendir(dir.c_str());
+    if (d == NULL)
+    {
+        printf("Warning: could not open directory %s (skipped)\n", dir.c_str());
+        return;
+    }
+    struct dirent* entry;
+    while ((entry = readdir(d)) != NULL)
+    {
+        std::string name = entry->d_name;
+        if (name == "." || name == "..")
+            continue;
+        std::string full = dir;
+        if (!full.empty() && full.back() != '/')
+            full += "/";
+        full += name;
+        struct stat st;
+        if (stat(full.c_str(), &st) != 0)
+            continue;
+        if (S_ISREG(st.st_mode) && HasFitExtension(name))
+            out.push_back({full, name});
+        else if (S_ISDIR(st.st_mode))
+            CollectFitFilesRecursively(full, out);
+    }
+    closedir(d);
+}
+
+// Choose a path that does not already exist (avoids clobbering when two activities
+// share the same second + sport, which otherwise yields identical filenames).
+static std::string MakeUniqueOutputPath(const std::string& outDir, const std::string& fileName)
+{
+    for (int n = 0; n < 10000; n++)
+    {
+        std::string name = fileName;
+        if (n > 0)
+        {
+            const size_t dot = fileName.rfind('.');
+            if (dot != std::string::npos)
+            {
+                name = fileName.substr(0, dot) + "_" + std::to_string(n) + fileName.substr(dot);
+            }
+            else
+            {
+                name = fileName + "_" + std::to_string(n);
+            }
+        }
+        const std::string full = outDir + "/" + name;
+        struct stat st;
+        if (stat(full.c_str(), &st) != 0)
+            return full; // not found, safe to create
+    }
+    return outDir + "/" + fileName;
+}
+
+// Single-line progress (use \r); caller should print \n when done
+static void PrintProgressLine(size_t completed, size_t total, int barWidth = 32)
+{
+    if (total == 0u)
+    {
+        printf("\r[no files]   \n");
+        fflush(stdout);
+        return;
+    }
+    if (completed > total)
+        completed = total;
+    int filled = (int)((double)completed * barWidth / (double)total);
+    if (filled > barWidth)
+        filled = barWidth;
+    printf("\r[");
+    for (int i = 0; i < barWidth; i++)
+    {
+        if (i < filled)
+            putchar('=');
+        else if (i == filled)
+            putchar('>');
+        else
+            putchar(' ');
+    }
+    double pct = (100.0 * (double)completed) / (double)total;
+    printf("] %zu/%zu (%0.0f%%)", completed, total, pct);
+    fflush(stdout);
+}
+
+// Sum of 100..190 bucket seconds (one activity).
+static FIT_UINT64 SumHeartRateBucketSeconds(const std::vector<FIT_UINT32>& hrBuckets)
+{
+    FIT_UINT64 s = 0;
+    for (size_t i = 0; i < hrBuckets.size(); i++)
+        s += hrBuckets[i];
+    return s;
+}
+
+// Rescale per-HR time so the histogram seconds match FIT session total_timer (or
+// total_elapsed) from the file. Uses largest-remainder so sum(buckets) == refSec exactly.
+static void RescaleHeartRateHistogramToReferenceSeconds(
+    std::vector<FIT_UINT32>& hrBuckets, FIT_UINT32 refSec, const std::string& filename, bool quiet)
+{
+    if (refSec == 0 || hrBuckets.size() != 91)
+        return;
+    const FIT_UINT64 sumRaw = SumHeartRateBucketSeconds(hrBuckets);
+    if (sumRaw == 0)
+        return;
+    if (sumRaw == static_cast<FIT_UINT64>(refSec))
+        return;
+
+    if (!quiet)
+    {
+        printf("  Rescale HR vs session: raw_sum_s=%llu ref_s=%u (%s)\n",
+               (unsigned long long)sumRaw, (unsigned)refSec, filename.c_str());
+    }
+
+    // Target share per bin (proportional to raw); exact integer apportioning (largest remainder)
+    const double wsum = (double)sumRaw;
+    int64_t base[91];
+    double frac[91];
+    for (int i = 0; i < 91; i++)
+    {
+        const double t = wsum > 0.0 ? (double)hrBuckets[i] * (double)refSec / wsum : 0.0;
+        base[i] = (int64_t)std::floor(t);
+        frac[i] = t - (double)base[i];
+    }
+    int64_t s = 0;
+    for (int i = 0; i < 91; i++) s += base[i];
+    int need = (int)refSec - (int)s;
+    if (need < 0) need = 0;
+    if (need > 91) need = 91;
+    bool used[91] = {0};
+    for (int t = 0; t < need; t++)
+    {
+        int b = -1;
+        double mf = 0.0;
+        for (int i = 0; i < 91; i++)
+        {
+            if (used[i]) continue;
+            if (b < 0 || frac[i] > mf + 1.0e-12
+                || (std::fabs(frac[i] - mf) < 1.0e-12 && i > b))
+            {
+                b = i;
+                mf = frac[i];
+            }
+        }
+        if (b < 0) b = 0;
+        used[b] = true;
+        base[b] += 1;
+    }
+    for (int i = 0; i < 91; i++)
+    {
+        if (base[i] < 0) base[i] = 0;
+        if (base[i] > 0x7FFFFFFF) base[i] = 0x7FFFFFFF;
+        hrBuckets[i] = (FIT_UINT32)base[i];
+    }
+}
 
 class Listener
-    : public fit::FileIdMesgListener
-    , public fit::UserProfileMesgListener
-    , public fit::MonitoringMesgListener
-    , public fit::DeviceInfoMesgListener
-    , public fit::MesgListener
-    , public fit::DeveloperFieldDescriptionListener
-    , public fit::RecordMesgListener
+    : public fit::RecordMesgListener
+    , public fit::SessionMesgListener
 {
 public:
+    std::string filename;
+    std::string outputDir;
+    std::vector<std::pair<FIT_DATE_TIME, FIT_UINT8>> hrData; // (timestamp, HR) pairs
+    FIT_DATE_TIME startTime;
+    FIT_DATE_TIME endTime;
+    bool isFirstRecord;
+    bool sessionSportValid;
+    FIT_SPORT sessionSport;
+    bool sessionStartValid;
+    FIT_DATE_TIME sessionStartTime;
+    // Summed from all session messages in this file (seconds, FIT field units s).
+    float sessionTotalTimerTimeSum;
+    float sessionTotalElapsedTimeSum;
 
-    static void PrintValues(const fit::FieldBase& field)
+    Listener() : isFirstRecord(true), startTime(0), endTime(0), sessionSportValid(false), sessionSport(FIT_SPORT_INVALID), sessionStartValid(false), sessionStartTime(0)
+        , sessionTotalTimerTimeSum(0.0f), sessionTotalElapsedTimeSum(0.0f) {}
+
+    void OnMesg(fit::RecordMesg& record) override
     {
-        for (FIT_UINT8 j=0; j< (FIT_UINT8)field.GetNumValues(); j++)
+        if (record.IsTimestampValid() && record.IsHeartRateValid())
         {
-            std::wcout << L"       Val" << j << L": ";
-            switch (field.GetType())
+            FIT_UINT8 hr = record.GetHeartRate();
+            // Clamp HR to 100-190 range
+            if (hr < 100) hr = 100;
+            if (hr > 190) hr = 190;
+            
+            FIT_DATE_TIME timestamp = record.GetTimestamp();
+            hrData.push_back({timestamp, hr});
+            
+            if (isFirstRecord)
             {
-            // Get float 64 values for numeric types to receive values that have
-            // their scale and offset properly applied.
-            case FIT_BASE_TYPE_ENUM:
-            case FIT_BASE_TYPE_BYTE:
-            case FIT_BASE_TYPE_SINT8:
-            case FIT_BASE_TYPE_UINT8:
-            case FIT_BASE_TYPE_SINT16:
-            case FIT_BASE_TYPE_UINT16:
-            case FIT_BASE_TYPE_SINT32:
-            case FIT_BASE_TYPE_UINT32:
-            case FIT_BASE_TYPE_SINT64:
-            case FIT_BASE_TYPE_UINT64:
-            case FIT_BASE_TYPE_UINT8Z:
-            case FIT_BASE_TYPE_UINT16Z:
-            case FIT_BASE_TYPE_UINT32Z:
-            case FIT_BASE_TYPE_UINT64Z:
-            case FIT_BASE_TYPE_FLOAT32:
-            case FIT_BASE_TYPE_FLOAT64:
-                std::wcout << field.GetFLOAT64Value(j);
-                break;
-            case FIT_BASE_TYPE_STRING:
-                std::wcout << field.GetSTRINGValue(j);
-                break;
-            default:
-                break;
+                startTime = timestamp;
+                isFirstRecord = false;
             }
-            std::wcout << L" " << field.GetUnits().c_str() << L"\n";;
+            endTime = timestamp;
         }
     }
 
-    void OnMesg(fit::Mesg& mesg) override
+    void OnMesg(fit::SessionMesg& mesg) override
     {
-        printf("On Mesg:\n");
-        std::wcout << L"   New Mesg: " << mesg.GetName().c_str() << L".  It has " << mesg.GetNumFields() << L" field(s) and " << mesg.GetNumDevFields() << " developer field(s).\n";
-
-        for (FIT_UINT16 i = 0; i < (FIT_UINT16)mesg.GetNumFields(); i++)
+        if (mesg.IsSportValid())
         {
-            fit::Field* field = mesg.GetFieldByIndex(i);
-            std::wcout << L"   Field" << i << " (" << field->GetName().c_str() << ") has " << field->GetNumValues() << L" value(s)\n";
-            PrintValues(*field);
+            sessionSport = mesg.GetSport();
+            sessionSportValid = true;
         }
-
-        for (auto devField : mesg.GetDeveloperFields())
+        if (mesg.IsStartTimeValid())
         {
-            std::wcout << L"   Developer Field(" << devField.GetName().c_str() << ") has " << devField.GetNumValues() << L" value(s)\n";
-            PrintValues(devField);
+            sessionStartTime = mesg.GetStartTime();
+            sessionStartValid = true;
+        }
+        if (mesg.IsTotalTimerTimeValid())
+        {
+            sessionTotalTimerTimeSum += mesg.GetTotalTimerTime();
+        }
+        if (mesg.IsTotalElapsedTimeValid())
+        {
+            sessionTotalElapsedTimeSum += mesg.GetTotalElapsedTime();
         }
     }
 
-   void OnMesg(fit::FileIdMesg& mesg) override
-   {
-      printf("File ID:\n");
-      if (mesg.IsTypeValid())
-         printf("   Type: %d\n", mesg.GetType());
-      if (mesg.IsManufacturerValid())
-         printf("   Manufacturer: %d\n", mesg.GetManufacturer());
-      if (mesg.IsProductValid())
-         printf("   Product: %d\n", mesg.GetProduct());
-      if (mesg.IsSerialNumberValid())
-         printf("   Serial Number: %u\n", mesg.GetSerialNumber());
-      if (mesg.IsNumberValid())
-         printf("   Number: %d\n", mesg.GetNumber());
-   }
+    // Returns true if a CSV was written. False when there are no heart-rate
+    // samples in Record messages (IsHeartRateValid) — e.g. activity without
+    // paired HR, or strength/bike with only power, etc.
+    bool SaveStatistics(bool quiet = false)
+    {
+        if (hrData.empty())
+            return false;
 
-   void OnMesg(fit::UserProfileMesg& mesg) override
-   {
-      printf("User profile:\n");
-      if (mesg.IsFriendlyNameValid())
-         std::wcout << L"   Friendly Name: " << mesg.GetFriendlyName().c_str() << L"\n";
-      if (mesg.GetGender() == FIT_GENDER_MALE)
-         printf("   Gender: Male\n");
-      if (mesg.GetGender() == FIT_GENDER_FEMALE)
-         printf("   Gender: Female\n");
-      if (mesg.IsAgeValid())
-         printf("   Age [years]: %d\n", mesg.GetAge());
-      if ( mesg.IsWeightValid() )
-         printf("   Weight [kg]: %0.2f\n", mesg.GetWeight());
-   }
+        // Create histogram from 100 to 190
+        std::vector<FIT_UINT32> hrBuckets(91, 0); // buckets[0] = HR 100, buckets[90] = HR 190
 
-   void OnMesg(fit::DeviceInfoMesg& mesg) override
-   {
-      printf("Device info:\n");
-
-      if (mesg.IsTimestampValid())
-         printf("   Timestamp: %d\n", mesg.GetTimestamp());
-
-      switch(mesg.GetBatteryStatus())
-      {
-      case FIT_BATTERY_STATUS_CRITICAL:
-         printf("   Battery status: Critical\n");
-         break;
-      case FIT_BATTERY_STATUS_GOOD:
-         printf("   Battery status: Good\n");
-         break;
-      case FIT_BATTERY_STATUS_LOW:
-         printf("   Battery status: Low\n");
-         break;
-      case FIT_BATTERY_STATUS_NEW:
-         printf("   Battery status: New\n");
-         break;
-      case FIT_BATTERY_STATUS_OK:
-         printf("   Battery status: OK\n");
-         break;
-      default:
-         printf("   Battery status: Invalid\n");
-         break;
-      }
-   }
-
-   void OnMesg(fit::MonitoringMesg& mesg) override
-   {
-      printf("Monitoring:\n");
-
-      if (mesg.IsTimestampValid())
-      {
-         printf("   Timestamp: %d\n", mesg.GetTimestamp());
-      }
-
-      if(mesg.IsActivityTypeValid())
-      {
-         printf("   Activity type: %d\n", mesg.GetActivityType());
-      }
-
-      switch(mesg.GetActivityType()) // The Cycling field is dynamic
-      {
-      case FIT_ACTIVITY_TYPE_WALKING:
-      case FIT_ACTIVITY_TYPE_RUNNING: // Intentional fallthrough
-         if(mesg.IsStepsValid())
-         {
-            printf("   Steps: %d\n", mesg.GetSteps());
-         }
-         break;
-      case FIT_ACTIVITY_TYPE_CYCLING:
-      case FIT_ACTIVITY_TYPE_SWIMMING: // Intentional fallthrough
-         if( mesg.IsStrokesValid() )
-         {
-            printf(   "Strokes: %f\n", mesg.GetStrokes());
-         }
-         break;
-      default:
-         if(mesg.IsCyclesValid() )
-         {
-            printf(   "Cycles: %f\n", mesg.GetCycles());
-         }
-         break;
-      }
-   }
-
-   static void PrintOverrideValues( const fit::Mesg& mesg, FIT_UINT8 fieldNum )
-   {
-       std::vector<const fit::FieldBase*> fields = mesg.GetOverrideFields( fieldNum );
-       const fit::Profile::FIELD * profileField = fit::Profile::GetField( mesg.GetNum(), fieldNum );
-       FIT_BOOL namePrinted = FIT_FALSE;
-
-       for ( const fit::FieldBase* field : fields )
-       {
-           if ( !namePrinted )
-           {
-               printf( "   %s:\n", profileField->name.c_str() );
-               namePrinted = FIT_TRUE;
-           }
-
-           if ( FIT_NULL != dynamic_cast<const fit::Field*>( field ) )
-           {
-               // Native Field
-               printf( "      native: " );
-           }
-           else
-           {
-               // Developer Field
-               printf( "      override: " );
-           }
-
-            switch (field->GetType())
+        // Gaps between HR samples > this (seconds) are ignored (sync glitches, watch off, etc.)
+        const FIT_UINT32 kMaxHeartRateIntervalSeconds = 15;
+        FIT_UINT32 totalHistogramTime = 0;
+        
+        // Calculate time spent at each HR
+        for (size_t i = 0; i < hrData.size() - 1; i++)
+        {
+            FIT_UINT8 hr = hrData[i].second;
+            FIT_DATE_TIME duration = hrData[i + 1].first - hrData[i].first;
+            
+            if (duration <= 0)
             {
-                // Get float 64 values for numeric types to receive values that have
-                // their scale and offset properly applied.
-                case FIT_BASE_TYPE_ENUM:
-                case FIT_BASE_TYPE_BYTE:
-                case FIT_BASE_TYPE_SINT8:
-                case FIT_BASE_TYPE_UINT8:
-                case FIT_BASE_TYPE_SINT16:
-                case FIT_BASE_TYPE_UINT16:
-                case FIT_BASE_TYPE_SINT32:
-                case FIT_BASE_TYPE_UINT32:
-                case FIT_BASE_TYPE_SINT64:
-                case FIT_BASE_TYPE_UINT64:
-                case FIT_BASE_TYPE_UINT8Z:
-                case FIT_BASE_TYPE_UINT16Z:
-                case FIT_BASE_TYPE_UINT32Z:
-                case FIT_BASE_TYPE_UINT64Z:
-                case FIT_BASE_TYPE_FLOAT32:
-                case FIT_BASE_TYPE_FLOAT64:
-                    printf("%f\n", field->GetFLOAT64Value());
-                    break;
-                case FIT_BASE_TYPE_STRING:
-                    printf("%ls\n", field->GetSTRINGValue().c_str());
-                    break;
-                default:
-                    break;
+               throw std::runtime_error("Invalid duration!");
             }
-       }
-   }
+            if (duration > kMaxHeartRateIntervalSeconds)
+            {
+                continue;
+            }
+            if (hr >= 100 && hr <= 190)
+            {
+                const FIT_UINT32 d = (FIT_UINT32)duration;
+                hrBuckets[hr - 100] += d;
+                totalHistogramTime += d;
+            }
+        }
 
-   void OnMesg( fit::RecordMesg& record ) override
-   {
-        printf( "Record:\n" );
-        PrintOverrideValues( record, fit::RecordMesg::FieldDefNum::HeartRate);
-        PrintOverrideValues( record, fit::RecordMesg::FieldDefNum::Cadence );
-        PrintOverrideValues( record, fit::RecordMesg::FieldDefNum::Distance );
-        PrintOverrideValues( record, fit::RecordMesg::FieldDefNum::Speed );
-   }
+        // Prefer total_timer_time (moving time) over total_elapsed (incl. pauses) to match
+        // activity duration in the .fit. Rescale so sum(HR,Time_Seconds) == that duration.
+        FIT_UINT32 refDurationSec = 0;
+        if (sessionTotalTimerTimeSum > 0.5f)
+        {
+            refDurationSec = (FIT_UINT32)std::lround(static_cast<double>(sessionTotalTimerTimeSum));
+        }
+        else if (sessionTotalElapsedTimeSum > 0.5f)
+        {
+            refDurationSec = (FIT_UINT32)std::lround(static_cast<double>(sessionTotalElapsedTimeSum));
+        }
+        if (refDurationSec > 0 && totalHistogramTime > 0)
+        {
+            RescaleHeartRateHistogramToReferenceSeconds(hrBuckets, refDurationSec, filename, quiet);
+        }
 
-   void OnDeveloperFieldDescription( const fit::DeveloperFieldDescription& desc ) override
-   {
-       printf( "New Developer Field Description\n" );
-       printf( "   App Version: %d\n", desc.GetApplicationVersion() );
-       printf( "   Field Number: %d\n", desc.GetFieldDefinitionNumber() );
-   }
+        const FIT_UINT64 postSum = SumHeartRateBucketSeconds(hrBuckets);
+        if (refDurationSec > 0 && totalHistogramTime > 0)
+        {
+#if !defined(NDEBUG)
+            assert(postSum == (FIT_UINT64)refDurationSec);
+#endif
+            if (postSum != (FIT_UINT64)refDurationSec)
+            {
+                if (!quiet)
+                    printf("  warning: post-resize bucket sum %llu != ref %u (%s)\n", (unsigned long long)postSum, (unsigned)refDurationSec, filename.c_str());
+            }
+        }
+        else if (refDurationSec > 0 && totalHistogramTime == 0 && !quiet)
+        {
+            printf("  warning: session duration %u s but no in-range HR interval time (gaps) — CSV zeros (%s)\n", (unsigned)refDurationSec, filename.c_str());
+        }
+
+        FIT_UINT32 totalTime = 0;
+        for (int hi = 0; hi < 91; hi++)
+            totalTime += hrBuckets[hi];
+        if (totalTime == 0)
+            totalTime = 1; // Avoid division by zero; CSV still written with zeros
+        
+        // <YYYY-MM-dd_HH-MM-SS>_<sport>.csv (activity start: session, else first HR record)
+        const FIT_DATE_TIME activityStart = sessionStartValid ? sessionStartTime : startTime;
+        const std::string sportPart = sessionSportValid ? SportToFilenamePart(sessionSport) : "unknown";
+        std::string outputFilename = FormatDateTimeForFilename(activityStart);
+        outputFilename += "_";
+        outputFilename += sportPart;
+        outputFilename += ".csv";
+        std::string outputFilePath = MakeUniqueOutputPath(outputDir, outputFilename);
+        // Write statistics to file
+        std::ofstream outFile(outputFilePath);
+        if (!outFile)
+            throw std::runtime_error("Failed to open output file for write");
+        outFile << "HR,Time_Seconds,Percent\n";
+        
+        for (int hr = 100; hr <= 190; hr++)
+        {
+            FIT_UINT32 timeAtHR = hrBuckets[hr - 100];
+            double percent = (timeAtHR * 100.0) / totalTime;
+            outFile << hr << "," << timeAtHR << "," << std::fixed << std::setprecision(2) << percent << "\n";
+        }
+        
+        outFile.close();
+        if (!quiet)
+            printf("Saved HR statistics to %s\n", outputFilePath.c_str());
+        return true;
+    }
 };
 
-int main(int argc, char* argv[])
+enum class DecodeOutcome
 {
+    CsvWritten,
+    SkippedNoHeartRate,
+    OpenFailed,
+    ReadFailed,
+    WriteFailed
+};
+
+// pRemovedNoHrFit: if non-null, set true when a no-HR .fit was deleted, false on delete failure or other outcomes
+static DecodeOutcome DecodeFile(
+    const std::string& filepath,
+    const std::string& filename,
+    const std::string& outputDir,
+    bool quiet = false,
+    bool* pRemovedNoHrFit = nullptr)
+{
+   if (pRemovedNoHrFit)
+      *pRemovedNoHrFit = false;
+
+   bool readFailed = false;
    fit::Decode decode;
-   // decode.SkipHeader();       // Use on streams with no header and footer (stream contains FIT defn and data messages only)
-   // decode.IncompleteStream(); // This suppresses exceptions with unexpected eof (also incorrect crc)
    fit::MesgBroadcaster mesgBroadcaster;
    Listener listener;
-   std::fstream file;
 
-   printf("FIT Decode Example Application\n");
-
-   if (argc != 2)
-   {
-      printf("Usage: decode.exe <filename>\n");
-      return -1;
-   }
-
-   file.open(argv[1], std::ios::in | std::ios::binary);
+   std::fstream file(filepath, std::ios::in | std::ios::binary);
 
    if (!file.is_open())
    {
-      printf("Error opening file %s\n", argv[1]);
-      return -1;
+      if (quiet)
+         printf("\n");
+      printf("Error opening file %s\n", filepath.c_str());
+      return DecodeOutcome::OpenFailed;
    }
 
    if (!decode.CheckIntegrity(file))
    {
-      printf("FIT file integrity failed.\nAttempting to decode...\n");
+      if (quiet)
+         printf("\n");
+      printf("FIT file integrity failed for %s.\nAttempting to decode...\n", filename.c_str());
    }
 
-   mesgBroadcaster.AddListener((fit::FileIdMesgListener &)listener);
-   mesgBroadcaster.AddListener((fit::UserProfileMesgListener &)listener);
-   mesgBroadcaster.AddListener((fit::MonitoringMesgListener &)listener);
-   mesgBroadcaster.AddListener((fit::DeviceInfoMesgListener &)listener);
+   listener.filename = filename;
+   listener.outputDir = outputDir;
    mesgBroadcaster.AddListener((fit::RecordMesgListener&)listener);
-   mesgBroadcaster.AddListener((fit::MesgListener &)listener);
+   mesgBroadcaster.AddListener((fit::SessionMesgListener&)listener);
 
    try
    {
-      decode.Read(&file, &mesgBroadcaster, &mesgBroadcaster, &listener);
+      decode.Read(&file, &mesgBroadcaster, &mesgBroadcaster, nullptr);
    }
    catch (const fit::RuntimeException& e)
    {
-      printf("Exception decoding file: %s\n", e.what());
-      return -1;
+      readFailed = true;
+      if (quiet)
+         printf("\n");
+      printf("Exception decoding file %s: %s\n", filename.c_str(), e.what());
    }
    catch (...)
    {
-	   printf("Exception decoding file");
+      readFailed = true;
+      if (quiet)
+         printf("\n");
+      printf("Exception decoding file %s\n", filename.c_str());
+   }
+
+   file.close();
+   
+   try
+   {
+      const bool wrote = listener.SaveStatistics(quiet);
+      if (wrote)
+         return DecodeOutcome::CsvWritten;
+      if (readFailed)
+         return DecodeOutcome::ReadFailed;
+
+      // No valid heart rate in record messages: remove source .fit
+      {
+         const int rm = std::remove(filepath.c_str());
+         if (rm == 0)
+         {
+            if (pRemovedNoHrFit)
+               *pRemovedNoHrFit = true;
+            if (!quiet)
+               printf("Removed (no valid heart rate in records): %s\n", filename.c_str());
+         }
+         else
+         {
+            if (quiet)
+               printf("\n");
+            printf("Warning: could not remove %s: %s\n", filepath.c_str(), std::strerror(errno));
+         }
+      }
+      return DecodeOutcome::SkippedNoHeartRate;
+   }
+   catch (const std::exception& e)
+   {
+      if (quiet)
+         printf("\n");
+      printf("Error writing HR stats for %s: %s\n", filename.c_str(), e.what());
+      return DecodeOutcome::WriteFailed;
+   }
+}
+
+int main(int argc, char* argv[])
+{
+   if (argc != 3)
+   {
+      printf("Usage: ./decode <file or directory> <output directory>\n");
+      printf("  FIT files with no valid heart rate in Record messages are deleted.\n");
       return -1;
    }
 
-   printf("Decoded FIT file %s.\n", argv[1]);
+   struct stat path_stat0;
+   if (stat(argv[2], &path_stat0) != 0)
+   {
+      printf("Error: Cannot access %s\n", argv[2]);
+      return -1;
+   }
+
+   if (!(S_ISDIR(path_stat0.st_mode)))
+   {
+      printf("Error: Not directory %s\n", argv[2]);
+      return -1;
+   }
+
+   struct stat path_stat;
+   if (stat(argv[1], &path_stat) != 0)
+   {
+      printf("Error: Cannot access %s\n", argv[1]);
+      return -1;
+   }
+
+   std::string outdir = argv[2];
+
+   if (S_ISREG(path_stat.st_mode))
+   {
+      // It's a file
+      printf("FIT Decode Example Application - HR Statistics\n");
+      std::string filename = argv[1];
+      size_t lastSlash = filename.find_last_of("/");
+      if (lastSlash != std::string::npos)
+      {
+         filename = filename.substr(lastSlash + 1);
+      }
+      printf("Processing activity: %s\n", filename.c_str());
+      bool removed = false;
+      const DecodeOutcome o = DecodeFile(argv[1], filename, outdir, false, &removed);
+      if (o == DecodeOutcome::SkippedNoHeartRate)
+      {
+         if (removed)
+            printf("No CSV; source .fit removed (no valid heart rate in records).\n");
+         else
+            printf("No CSV (no valid heart rate in records); could not remove source .fit.\n");
+      }
+      printf("Completed processing FIT file %s.\n", argv[1]);
+   }
+   else if (S_ISDIR(path_stat.st_mode))
+   {
+      // Recursively find .fit files (Garmin exports often nest them, e.g. UploadedFiles_0-_Part1/*.fit)
+      printf("FIT Decode Example Application - HR Statistics from Directory\n");
+      std::vector<std::pair<std::string, std::string>> fitFiles;
+      std::string rootDir = argv[1];
+      if (!rootDir.empty() && rootDir.back() == '/')
+         rootDir.pop_back();
+      CollectFitFilesRecursively(rootDir, fitFiles);
+      if (fitFiles.empty())
+      {
+         printf("No .fit files found under %s\n", argv[1]);
+         return 0;
+      }
+      printf("Decoding %zu FIT file(s)...\n", fitFiles.size());
+      PrintProgressLine(0, fitFiles.size());
+      size_t nWritten = 0;
+      size_t nNoHr = 0;
+      size_t nNoHrRemFailed = 0;
+      size_t nOpenFail = 0;
+      size_t nReadFail = 0;
+      size_t nWriteFail = 0;
+      for (size_t i = 0; i < fitFiles.size(); i++)
+      {
+         const std::string& filepath = fitFiles[i].first;
+         const std::string& filename = fitFiles[i].second;
+         bool removed = false;
+         const DecodeOutcome o = DecodeFile(filepath, filename, outdir, true, &removed);
+         switch (o)
+         {
+         case DecodeOutcome::CsvWritten: nWritten++; break;
+         case DecodeOutcome::SkippedNoHeartRate:
+            nNoHr++;
+            if (!removed)
+               nNoHrRemFailed++;
+            break;
+         case DecodeOutcome::OpenFailed: nOpenFail++; break;
+         case DecodeOutcome::ReadFailed: nReadFail++; break;
+         case DecodeOutcome::WriteFailed: nWriteFail++; break;
+         }
+         PrintProgressLine(i + 1, fitFiles.size());
+      }
+      printf("\nSummary: %zu FIT file(s) scanned, %zu CSV written", fitFiles.size(), nWritten);
+      if (nNoHr)
+         printf(", %zu .fit with no valid HR removed (no CSV)", nNoHr);
+      if (nNoHrRemFailed)
+         printf(" (%zu of those not removed, see warnings)", nNoHrRemFailed);
+      if (nOpenFail)
+         printf(", %zu could not open", nOpenFail);
+      if (nReadFail)
+         printf(", %zu decode failed", nReadFail);
+      if (nWriteFail)
+         printf(", %zu output write failed", nWriteFail);
+      printf(".\n");
+      printf("Note: .fit files are deleted when decoded OK but have no valid heart rate in Record messages; open/decode errors leave files unchanged.\n");
+      printf("Completed processing under %s.\n", argv[1]);
+   }
+   else
+   {
+      printf("Error: %s is neither a file nor a directory\n", argv[1]);
+      return -1;
+   }
 
    return 0;
 }

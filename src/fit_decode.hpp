@@ -135,6 +135,14 @@ public:
     //    value             The value to set the flag to.
     ///////////////////////////////////////////////////////////////////////
 
+    FIT_SPORT GetSport(std::istream &file);
+    ///////////////////////////////////////////////////////////////////////
+    // Reads the FIT file and returns the sport type from the session message.
+    // Parameters:
+    //    file             Reference to file to read.
+    // Returns the sport type, or FIT_SPORT_INVALID if not found.
+    ///////////////////////////////////////////////////////////////////////
+
 private:
     typedef enum
     {

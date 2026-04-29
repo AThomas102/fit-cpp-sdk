@@ -1,0 +1,47 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+    {
+        "name": "Launch decode with FIT file",
+        "type": "cppdbg",
+        "request": "launch",
+        "preLaunchTask": "clear decode output",
+        "program": "${workspaceFolder}/examples/decode/decode",
+        "args": [
+            // "/home/mandy/Downloads/f4a404d4-8d93-474d-a253-9a673182a2e8_1/DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_0-_Part1/aepthomas.epsom@gmail.com_26374536060.fit",
+            // "/home/mandy/Downloads/f4a404d4-8d93-474d-a253-9a673182a2e8_1/DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_0-_Part2/",
+            "/home/mandy/Downloads/f4a404d4-8d93-474d-a253-9a673182a2e8_1/DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_0-_Part1/",
+            "${config:fit.decodeOutputDir}"
+        ],
+        "cwd": "${workspaceFolder}",
+        "MIMode": "gdb",
+        "miDebuggerPath": "/usr/bin/gdb",
+        // "stopAtEntry": true,
+        "externalConsole": false,
+        // "sourceFileMap": {
+        //     "/home/mandy/Documents/Code/fit-cpp-sdk/src": "${workspaceFolder}/src",
+        //     "/home/mandy/Documents/Code/fit-cpp-sdk/examples/decode": "${workspaceFolder}/examples/decode"
+        // },
+        // "logging": {
+        //     "moduleLoad": true,
+        //     "trace": true,
+        //     "engineLogging": true
+        // },
+        "setupCommands": [
+            {
+                "description": "Enable pretty-printing for gdb",
+                "text": "-enable-pretty-printing",
+                "ignoreFailures": true
+            },
+            {
+                "description": "Set Disassembly Flavor to Intel",
+                "text": "-gdb-set disassembly-flavor intel",
+                "ignoreFailures": true
+            }
+        ]
+    }
+    ]
+}

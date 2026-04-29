@@ -1,0 +1,3 @@
+{
+  "fit.decodeOutputDir": "${workspaceFolder}/.data"
+}
